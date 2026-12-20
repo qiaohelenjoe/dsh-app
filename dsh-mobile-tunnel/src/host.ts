@@ -11,6 +11,8 @@ export interface DshHostContext {
   reflect?: { get?: (name: string) => unknown };
   set?: (key: string, value: unknown) => unknown;
   on?: (event: string, callback: () => void) => unknown;
+  /** Cordis 事件发射：DSH 新版通过 emit(webServer, 'webserver/entry-url', baseUrl, entries) 收集入口 URL。 */
+  emit?: (subject: unknown, event: string, ...args: unknown[]) => unknown;
 }
 
 /** 免 inject 读取宿主服务；不存在或宿主 API 不同都返回 undefined。 */

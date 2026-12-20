@@ -57,14 +57,56 @@ function detectDshBaseUrl(ctx, fallback) {
     }
     return fallback;
 }
+/** 从一条入口 URL 提取启动令牌（`?token=…`）。 */
+export function tokenFromEntryUrl(url) {
+    if (typeof url !== 'string' || url.length === 0)
+        return null;
+    try {
+        const token = new URL(url, 'http://127.0.0.1/').searchParams.get('token')?.trim();
+        return token || null;
+    }
+    catch {
+        return null;
+    }
+}
 /**
- * 尝试从 DSH 宿主拿到一次性启动令牌（用于 /connect 换 Cookie）。
- * 优先使用 connection.authenticatedUrl；否则读取 DSH_LAUNCH_TOKEN 环境变量。
- * 两者都不可用时返回 null，插件会在代理请求时降级为无 Cookie（可能 401）。
+ * 新版 DSH（0.3.0+）的 connection 服务不再暴露 authenticatedUrl；
+ * 启动令牌由 Token 插件通过 `webserver/entry-url` 事件贡献，官方 WebApp 与 remote-connection
+ * 也是 `ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)` 同步收集。
+ * 旧版本同样有该事件；拿不到（无 emit / 无 webServer / 抛错）返回 null 交给旧路径。
  */
-function detectLaunchToken(ctx) {
-    // 惰性获取：apply 执行时 connection 服务可能尚未就绪，每次换 Cookie 时再取。
+function launchTokenFromEntryUrl(ctx, baseUrl) {
+    if (typeof ctx.emit !== 'function')
+        return null;
+    const webServer = getHostService(ctx, 'webServer');
+    if (!webServer)
+        return null;
+    try {
+        const entries = [];
+        ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries);
+        for (const entry of entries) {
+            const token = tokenFromEntryUrl(entry?.url);
+            if (token)
+                return token;
+        }
+    }
+    catch {
+        // 宿主没有该事件/签名不同 → 回落旧路径
+    }
+    return null;
+}
+/**
+ * 尝试从 DSH 宿主拿到启动令牌（用于 /connect 换 Cookie）。
+ * 顺序：新版 `webserver/entry-url` 事件 → 旧版 `connection.authenticatedUrl` → `DSH_LAUNCH_TOKEN`。
+ * 都不可用时返回 null，插件会在代理请求时降级为无 Cookie（可能 401）。
+ */
+export function detectLaunchToken(ctx) {
+    // 惰性获取：apply 执行时宿主服务可能尚未就绪，每次换 Cookie 时再取。
     return async () => {
+        const baseUrl = detectDshBaseUrl(ctx, 'http://127.0.0.1');
+        const fromEntries = launchTokenFromEntryUrl(ctx, baseUrl);
+        if (fromEntries)
+            return fromEntries;
         const connection = getHostService(ctx, 'connection');
         if (connection?.authenticatedUrl) {
             try {
